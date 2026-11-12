@@ -52,6 +52,9 @@ import type { Task } from '@/types/entities'
  * `forget` on a return to the foreground: a push while the app was away stored the
  * server's order, so Home's must be written again even if it has not changed.
  */
+/** How long Home must hold still before the widget is told. */
+const SETTLE_MS = 400
+
 const useOrderRecorder = () => {
   const recorded = useRef<string | null>(null)
   const record = useCallback((order: string) => {
@@ -118,19 +121,27 @@ export const useWidgetSnapshot = (input: {
       return
     }
 
-    published.current = { snapshot, fingerprint }
-    void publishWidgetSnapshot(snapshot).then(reloadWidgets)
+    // Once Home has settled, not on every step towards it. Two writes a moment apart
+    // each ask WidgetKit to redraw, and it can drop the second request — which left
+    // the widget on the first, passing state while Home showed the final one.
+    const timer = setTimeout(() => {
+      published.current = { snapshot, fingerprint }
+      void publishWidgetSnapshot(snapshot).then(reloadWidgets)
 
-    // A free account's widget is never pushed to, so there is nothing to record.
-    if (locked) return
-    recordOrder(widgetOrderOf(snapshot))
-    if (recorded.current === fingerprint) return
-    recorded.current = fingerprint
-    // Best effort. If this fails the sweep may push its own order once, and the next
-    // foreground puts Home's back — the widget is never left wrong for long.
-    base44.auth.updateMe({ widget_snapshot_hash: fingerprint }).catch((error: unknown) => {
-      recorded.current = null
-      logWarn('[widget] could not record the published fingerprint', error)
-    })
+      // A free account's widget is never pushed to, so there is nothing to record.
+      if (locked) return
+      recordOrder(widgetOrderOf(snapshot))
+      if (recorded.current === fingerprint) return
+      recorded.current = fingerprint
+      // Best effort. If this fails the sweep may push once, and the next foreground
+      // puts Home's view back — the widget is never left wrong for long.
+      base44.auth.updateMe({ widget_snapshot_hash: fingerprint }).catch((error: unknown) => {
+        recorded.current = null
+        logWarn('[widget] could not record the published fingerprint', error)
+      })
+    }, SETTLE_MS)
+    return () => {
+      clearTimeout(timer)
+    }
   }, [hero, upNext, nowMs, totalOpen, fingerprint, ready, foregrounds, locked, recordOrder])
 }

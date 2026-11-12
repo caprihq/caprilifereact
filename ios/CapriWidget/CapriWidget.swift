@@ -215,9 +215,24 @@ struct CapriProvider: TimelineProvider {
 
     // MARK: Shared storage
 
+    /**
+     * The stored snapshot, whoever wrote it.
+     *
+     * The app writes it as a string (its storage module takes strings); a silent push
+     * and this widget's own fallback write `Data`. `data(forKey:)` returns nil for a
+     * string, so the app's snapshot was never read here: the widget fell through to
+     * the network feed and showed the server's priority order instead of Home's.
+     */
+    private func storedData() -> Data? {
+        let value = UserDefaults(suiteName: CapriShared.appGroupId)?
+            .object(forKey: CapriShared.snapshotKey)
+        if let data = value as? Data { return data }
+        if let text = value as? String { return text.data(using: .utf8) }
+        return nil
+    }
+
     private func published() -> WidgetSnapshot? {
-        guard let data = UserDefaults(suiteName: CapriShared.appGroupId)?
-            .data(forKey: CapriShared.snapshotKey),
+        guard let data = storedData(),
               let snapshot = try? JSONDecoder().decode(WidgetSnapshot.self, from: data),
               snapshot.isUsable else { return nil }
         return snapshot

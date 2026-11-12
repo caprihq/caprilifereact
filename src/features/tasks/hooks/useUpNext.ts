@@ -202,11 +202,13 @@ export const useUpNext = (request: UpNextRequest) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signature.key, retryBucket])
 
-  // Checked against the live task list on the way out — see `visibleEntries`.
-  const visible = useMemo(
-    () => visibleEntries(entries, candidates, local),
-    [entries, candidates, local],
-  )
+  // Checked against the live list (`visibleEntries`). Until the effect above has run,
+  // the cached answer is read here, so the local ranking never shows for a moment.
+  const visible = useMemo(() => {
+    const cached = () => cachedEntries({ signature, candidates }, { nowMs, tier }, local)
+    return visibleEntries(entries.length > 0 ? entries : cached(), candidates, local)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entries, candidates, local, signature.key, tier])
 
   return {
     ...split(visible),
