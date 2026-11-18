@@ -3,6 +3,7 @@ import { QueryClient } from '@tanstack/react-query'
 import { QUERY_DEFAULTS } from '@/config'
 import { CACHE_MAX_AGE_MS } from './cacheSnapshot'
 import { clearCacheSnapshot } from './cacheStore'
+import { clearRecentWrites } from './recentWritesStore'
 
 /**
  * The app's single QueryClient.
@@ -55,4 +56,5 @@ export const clearQueryCache = async (): Promise<void> => {
   await queryClient.cancelQueries()
   queryClient.clear()
   clearCacheSnapshot()
+  clearRecentWrites()
 }

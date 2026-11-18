@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 
 import { CommitmentEntity, base44, filterAll, queryKeys } from '@/services/api'
+import { settleRows } from '@/services/api/recentWritesStore'
 import { QUERY_DEFAULTS } from '@/config'
 import type { CalendarEvent, Commitment } from '@/types/entities'
 
@@ -15,8 +16,13 @@ export const useCommitments = (userEmail: string | null) =>
   useQuery({
     queryKey: queryKeys.commitments(userEmail),
     enabled: !!userEmail,
+    // Settled against recent deletes — see `recentWrites`.
     queryFn: async (): Promise<readonly Commitment[]> =>
-      filterAll(CommitmentEntity(), { created_by: userEmail }),
+      settleRows(
+        queryKeys.commitments(userEmail),
+        await filterAll(CommitmentEntity(), { created_by: userEmail }),
+        Date.now(),
+      ),
   })
 
 /**

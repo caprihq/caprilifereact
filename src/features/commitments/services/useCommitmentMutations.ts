@@ -4,6 +4,8 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { CommitmentEntity } from '@/services/api'
 import { optimisticList, restoreList } from '@/services/api/optimisticCache'
 import type { ListSnapshot } from '@/services/api/optimisticCache'
+import type { RecentWrite } from '@/services/api/recentWrites'
+import { forgetWrite, recordWrite } from '@/services/api/recentWritesStore'
 import { reportError } from '@/services'
 import { queryKeys } from '@/services/api'
 import type { Commitment } from '@/types/entities'
@@ -51,9 +53,18 @@ export const useCommitmentMutations = (
 
   const deleteCommitment = useMutation({
     mutationFn: (id: string) => CommitmentEntity().delete(id),
-    onMutate: (id) =>
-      optimisticList<Commitment>(queryClient, key, (rows) => rows.filter((c) => c.id !== id)),
+    // Remembered until the server's list no longer has it, so a refetch answered
+    // from before the delete cannot put the row back — see `recentWrites`.
+    onMutate: async (id) => {
+      const write: RecentWrite<Commitment> = { kind: 'delete', id, atMs: Date.now() }
+      recordWrite(key, write)
+      const snapshot = await optimisticList<Commitment>(queryClient, key, (rows) =>
+        rows.filter((c) => c.id !== id),
+      )
+      return { ...snapshot, write }
+    },
     onError: (error, _id, snapshot) => {
+      if (snapshot) forgetWrite(key, snapshot.write)
       rollback(snapshot, error, 'deleteCommitment')
       onError?.("Commitment wasn't deleted.")
     },

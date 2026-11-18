@@ -1,11 +1,16 @@
 import { useCallback } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import type { QueryKey } from '@tanstack/react-query'
 
 import { TaskEntity } from '@/services/api'
 import type { Writable } from '@/services/api/entities'
+import type { RecentWrite } from '@/services/api/recentWrites'
+import { forgetWrite, recordWrite } from '@/services/api/recentWritesStore'
 import { reportError } from '@/services'
 import type { Task } from '@/types/entities'
 import { queryKeys } from '@/services/api'
+
+type TaskWrite = RecentWrite<Task>
 
 /**
  * Create / update / delete with optimistic cache writes and rollback.
@@ -34,6 +39,30 @@ export type TaskUpdate = Writable<Task>
  */
 const asCached = (data: TaskUpdate): Partial<Task> =>
   Object.fromEntries(Object.entries(data).map(([field, value]) => [field, value ?? undefined]))
+
+/**
+ * Remember a save until the server's list shows it — see `recentWrites`. Without
+ * this the refetch after a save could answer with the list from before it, and a
+ * task marked done came straight back. Recorded before the cache is touched, so a
+ * fetch landing mid-request is covered too.
+ */
+const remembered = async <C extends object>(
+  key: QueryKey,
+  write: TaskWrite,
+  change: () => Promise<C>,
+): Promise<C & { readonly write: TaskWrite }> => {
+  recordWrite(key, write)
+  return { ...(await change()), write }
+}
+
+/** A save the server refused is not waited for; the rollback restores the list. */
+const forgetRefused = (key: QueryKey, context: { write: TaskWrite } | undefined): void => {
+  if (context) forgetWrite(key, context.write)
+}
+
+/** The created row as the server returned it — a network answer, so checked. */
+const isSavedTask = (value: unknown): value is Task =>
+  typeof value === 'object' && value !== null && typeof (value as { id?: unknown }).id === 'string'
 
 export const useTaskCrud = (userEmail: string | null, onError?: CrudFeedback) => {
   const queryClient = useQueryClient()
@@ -76,6 +105,10 @@ export const useTaskCrud = (userEmail: string | null, onError?: CrudFeedback) =>
         { ...asCached(data), id: `optimistic-${String(tasks.length)}` } as Task,
         ...tasks,
       ]),
+    // Only now is there a real id to wait for.
+    onSuccess: (row: unknown) => {
+      if (isSavedTask(row)) recordWrite(key, { kind: 'create', row, atMs: Date.now() })
+    },
     onError: (error, _data, context) => {
       rollback(context, error, 'createTask')
       onError?.("Your task wasn't saved.")
@@ -85,9 +118,14 @@ export const useTaskCrud = (userEmail: string | null, onError?: CrudFeedback) =>
 
   const updateTask = useMutation({
     mutationFn: ({ id, data }: { id: string; data: TaskUpdate }) => TaskEntity().update(id, data),
-    onMutate: ({ id, data }) =>
-      optimistic((tasks) => tasks.map((t) => (t.id === id ? { ...t, ...asCached(data) } : t))),
+    onMutate: ({ id, data }) => {
+      const patch = asCached(data)
+      return remembered(key, { kind: 'update', id, patch, atMs: Date.now() }, () =>
+        optimistic((tasks) => tasks.map((t) => (t.id === id ? { ...t, ...patch } : t))),
+      )
+    },
     onError: (error, _vars, context) => {
+      forgetRefused(key, context)
       rollback(context, error, 'updateTask')
       onError?.("Changes weren't saved.")
     },
@@ -96,8 +134,12 @@ export const useTaskCrud = (userEmail: string | null, onError?: CrudFeedback) =>
 
   const deleteTask = useMutation({
     mutationFn: (id: string) => TaskEntity().delete(id),
-    onMutate: (id) => optimistic((tasks) => tasks.filter((t) => t.id !== id)),
+    onMutate: (id) =>
+      remembered(key, { kind: 'delete', id, atMs: Date.now() }, () =>
+        optimistic((tasks) => tasks.filter((t) => t.id !== id)),
+      ),
     onError: (error, _id, context) => {
+      forgetRefused(key, context)
       rollback(context, error, 'deleteTask')
       onError?.("Task wasn't deleted.")
     },
