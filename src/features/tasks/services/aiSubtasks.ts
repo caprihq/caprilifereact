@@ -3,11 +3,22 @@ import { subtasksFromTitles } from '@/features/tasks/logic/subtasks'
 import type { Subtask, Task } from '@/types/entities'
 import { logAIUsage } from './aiUsageLog'
 import { logWarn } from '@/utils'
-import { DAILY_LIMIT_MESSAGE, isDailyLimit } from '../logic/upgradeError'
+import { DAILY_LIMIT_MESSAGE, isDailyLimit, isUpgradeRequired } from '../logic/upgradeError'
 
-/** "Resets tomorrow" when the day's allowance is spent; "try again" for anything else. */
-const failureMessage = (error: unknown): string =>
-  isDailyLimit(error) ? DAILY_LIMIT_MESSAGE : "Couldn't generate steps. Please try again."
+/** What a Free plan is told, by the app's own gate and by the server's alike. */
+export const STEPS_UPGRADE_MESSAGE =
+  'Steps are part of CAPRI Executive Assistant. Upgrade to have CAPRI break a task down.'
+
+/**
+ * Why it failed, in words the user can act on. A plan refusal is not a fault — the
+ * server says no when its copy of the plan is Free even though the app's still says
+ * Executive (a lapsed subscription, say) — so it reads as an upgrade, not "try again".
+ */
+const failureOf = (error: unknown): Extract<SubtaskGeneration, { kind: 'error' }> => {
+  if (isUpgradeRequired(error)) return { kind: 'error', message: STEPS_UPGRADE_MESSAGE, tone: 'warning' }
+  if (isDailyLimit(error)) return { kind: 'error', message: DAILY_LIMIT_MESSAGE, tone: 'warning' }
+  return { kind: 'error', message: "Couldn't generate steps. Please try again.", tone: 'error' }
+}
 
 /**
  * "Break this into steps" — the LLM subtask breakdown.
@@ -22,7 +33,12 @@ const failureMessage = (error: unknown): string =>
 
 export type SubtaskGeneration =
   | { readonly kind: 'generated'; readonly subtasks: readonly Subtask[] }
-  | { readonly kind: 'error'; readonly message: string }
+  | {
+      readonly kind: 'error'
+      readonly message: string
+      /** A limit is a warning; only a genuine failure is an error. */
+      readonly tone: 'warning' | 'error'
+    }
 
 const PROMPT_TAIL =
   'Return only the subtask titles — short, action-oriented, starting with a verb ' +
@@ -79,7 +95,11 @@ export const generateSubtasks = async (
     const titles = readTitles(response)
     if (titles.length === 0) {
       void logged(false, 'model returned no usable titles')
-      return { kind: 'error', message: "CAPRI couldn't break this one down. Try rewording the task." }
+      return {
+        kind: 'error',
+        message: "CAPRI couldn't break this one down. Try rewording the task.",
+        tone: 'error',
+      }
     }
 
     void logged(true)
@@ -88,6 +108,6 @@ export const generateSubtasks = async (
     const message = error instanceof Error ? error.message : 'Unknown error'
     void logged(false, message)
     logWarn('[aiSubtasks] generation failed', error)
-    return { kind: 'error', message: failureMessage(error) }
+    return failureOf(error)
   }
 }

@@ -2,6 +2,8 @@ import { useCallback } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 
 import { base44 } from '@/services/api'
+import type { RecentWrite } from '@/services/api/recentWrites'
+import { forgetWrite, recordWrite } from '@/services/api/recentWritesStore'
 import { reportError } from '@/services'
 import { useCurrentUser } from '@/services/api'
 import { queryKeys } from '@/services/api'
@@ -29,22 +31,33 @@ export type EditableProfile = Pick<
   | 'notification_quiet_hours_end'
 >
 
+/** A profile save to wait for, so a stale reload cannot show the old values — see `recentWrites`. */
+const profileWrite = (id: string, changes: Partial<EditableProfile>): RecentWrite<User> => ({
+  kind: 'update',
+  id,
+  patch: changes,
+  atMs: Date.now(),
+})
+
 export const useUserProfile = () => {
   const queryClient = useQueryClient()
   const { data: user, isLoading, isError, refetch } = useCurrentUser()
 
   const update = useCallback(
     async (changes: Partial<EditableProfile>): Promise<boolean> => {
+      const write = user ? profileWrite(user.id, changes) : null
+      if (write) recordWrite(queryKeys.currentUser, write)
       try {
         await base44.auth.updateMe(changes)
         await queryClient.invalidateQueries({ queryKey: queryKeys.currentUser })
         return true
       } catch (error) {
+        if (write) forgetWrite(queryKeys.currentUser, write)
         reportError(error, 'updateProfile')
         return false
       }
     },
-    [queryClient],
+    [queryClient, user],
   )
 
   return { user, isLoading, isError, refetch: () => void refetch(), update }

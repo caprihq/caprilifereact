@@ -105,8 +105,8 @@ android {
         // already live — iOS holds 2.117896.7 (build 16). If Play ever carries a
         // build, check its live versionCode first: it must be higher there too,
         // and Play's counter is independent of this one.
-        versionCode 38
-        versionName "3.1.0"
+        versionCode 39
+        versionName "3.2.0"
     }
     signingConfigs {
         debug {

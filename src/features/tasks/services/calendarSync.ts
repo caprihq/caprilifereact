@@ -45,7 +45,21 @@ export const syncTasksToCalendar = coalesce(async (): Promise<void> => {
  */
 export const syncAfter = (save: Promise<unknown>): void => {
   save.then(
-    () => syncTasksToCalendar(),
+    () => {
+      void syncTasksToCalendar()
+      setTimeout(() => void syncTasksToCalendar(), RESWEEP_MS)
+    },
     (error: unknown) => logWarn('[calendar] save failed, sync skipped', error),
   )
 }
+
+/**
+ * When to sweep a second time.
+ *
+ * Base44 can answer a read made just after a save with the data from before it (see
+ * `services/api/recentWrites`), and the sweep reads the tasks back on the server. A
+ * first sweep that read too early leaves a removed block in the calendar, or a new
+ * one out of it, until the next sync. Sweeping again shortly after catches it; the
+ * sweep skips every unchanged event, so a second run costs one request.
+ */
+export const RESWEEP_MS = 8_000

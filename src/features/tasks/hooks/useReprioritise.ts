@@ -3,7 +3,7 @@ import { useCallback, useState } from 'react'
 import { useFeedback } from '@/hooks/useFeedback'
 import { usePlan } from '@/hooks/usePlan'
 import type { Task } from '@/types/entities'
-import { reprioritiseTask } from '../services/aiReprioritise'
+import { REPRIORITISE_UPGRADE_MESSAGE, reprioritiseTask } from '../services/aiReprioritise'
 import { useTaskMutations } from '../services/useTaskMutations'
 
 /**
@@ -33,10 +33,7 @@ export const useReprioritise = (task: Task, userEmail: string | null) => {
      * caller remembering to ask first.
      */
     if (!hasAccess('analytics')) {
-      show({
-        message: 'Re-prioritizing comes with Executive. Upgrade to let CAPRI re-judge a task.',
-        tone: 'warning',
-      })
+      show({ message: REPRIORITISE_UPGRADE_MESSAGE, tone: 'warning' })
       return
     }
 
@@ -46,7 +43,7 @@ export const useReprioritise = (task: Task, userEmail: string | null) => {
     setRunning(false)
 
     if (result.kind === 'error') {
-      show({ message: result.message, tone: 'error' })
+      show({ message: result.message, tone: result.tone })
       return
     }
 

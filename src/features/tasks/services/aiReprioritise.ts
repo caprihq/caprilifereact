@@ -4,11 +4,28 @@ import { TASK_PRIORITIES } from '@/types/entities'
 import type { Task, TaskPriority } from '@/types/entities'
 import { bandForScore, clampScore } from '../logic/priorityBand'
 import { logAIUsage } from './aiUsageLog'
-import { DAILY_LIMIT_MESSAGE, isDailyLimit } from '../logic/upgradeError'
+import { DAILY_LIMIT_MESSAGE, isDailyLimit, isUpgradeRequired } from '../logic/upgradeError'
 
-/** "Resets tomorrow" when the day's allowance is spent; "try again" for anything else. */
-const failureMessage = (error: unknown): string =>
-  isDailyLimit(error) ? DAILY_LIMIT_MESSAGE : "CAPRI couldn't reach the model. Try again."
+/** What a Free plan is told, by the app's own gate and by the server's alike. */
+export const REPRIORITISE_UPGRADE_MESSAGE =
+  'Re-prioritizing comes with Executive. Upgrade to let CAPRI re-judge a task.'
+
+type Failure = Extract<ReprioritiseResult, { kind: 'error' }>
+
+const failed = (message: string): Failure => ({ kind: 'error', message, tone: 'error' })
+
+/**
+ * An upgrade when the server refuses on plan grounds (its copy of the plan can be
+ * Free while the app's still says Executive), "resets tomorrow" when today's
+ * allowance is spent, and "try again" only for a genuine failure.
+ */
+const failureOf = (error: unknown): Failure => {
+  if (isUpgradeRequired(error)) {
+    return { kind: 'error', message: REPRIORITISE_UPGRADE_MESSAGE, tone: 'warning' }
+  }
+  if (isDailyLimit(error)) return { kind: 'error', message: DAILY_LIMIT_MESSAGE, tone: 'warning' }
+  return failed("CAPRI couldn't reach the model. Try again.")
+}
 
 /**
  * Ask CAPRI to re-judge a task's priority.
@@ -34,7 +51,12 @@ export type ReprioritiseResult =
       readonly priority_score: number
       readonly priority_reason: string
     }
-  | { readonly kind: 'error'; readonly message: string }
+  | {
+      readonly kind: 'error'
+      readonly message: string
+      /** A limit is a warning; only a genuine failure is an error. */
+      readonly tone: 'warning' | 'error'
+    }
 
 const isPriority = (value: unknown): value is TaskPriority =>
   typeof value === 'string' && (TASK_PRIORITIES as readonly string[]).includes(value)
@@ -80,7 +102,7 @@ export const reprioritiseTask = async (
 
     if (typeof response !== 'object' || response === null) {
       log(false, 'non-object response')
-      return { kind: 'error', message: "CAPRI couldn't judge this one. Try again." }
+      return failed("CAPRI couldn't judge this one. Try again.")
     }
 
     const parsed = response as Record<string, unknown>
@@ -89,7 +111,7 @@ export const reprioritiseTask = async (
 
     if (score === null || !isPriority(parsed.priority) || !reason) {
       log(false, 'incomplete response')
-      return { kind: 'error', message: "CAPRI couldn't judge this one. Try again." }
+      return failed("CAPRI couldn't judge this one. Try again.")
     }
 
     // The band is derived from the score rather than trusted from the label, so a
@@ -108,6 +130,6 @@ export const reprioritiseTask = async (
   } catch (error) {
     log(false, describeError(error).message)
     diagFailure('ai:reprioritise', error)
-    return { kind: 'error', message: failureMessage(error) }
+    return failureOf(error)
   }
 }

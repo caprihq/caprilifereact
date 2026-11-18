@@ -13,7 +13,7 @@ import {
 import { useNow } from '@/hooks/useNow'
 import { track } from '@/services'
 import type { Subtask, Task } from '@/types/entities'
-import { generateSubtasks } from '../services/aiSubtasks'
+import { STEPS_UPGRADE_MESSAGE, generateSubtasks } from '../services/aiSubtasks'
 import { useTaskCrud } from '../services/useTaskCrud'
 
 /**
@@ -55,10 +55,7 @@ export const useSubtaskEditor = (task: Task, userEmail: string | null) => {
      * free user, and nothing in the type system objects.
      */
     if (!hasAccess('subtasks')) {
-      show({
-        message: 'Subtasks come with Executive. Upgrade to have CAPRI break a task down.',
-        tone: 'warning',
-      })
+      show({ message: STEPS_UPGRADE_MESSAGE, tone: 'warning' })
       return
     }
 
@@ -66,7 +63,7 @@ export const useSubtaskEditor = (task: Task, userEmail: string | null) => {
     try {
       const result = await generateSubtasks(task, userEmail, Date.now())
       if (result.kind === 'error') {
-        show({ message: result.message, tone: 'error' })
+        show({ message: result.message, tone: result.tone })
         return
       }
       write(result.subtasks)

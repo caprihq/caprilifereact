@@ -3,9 +3,10 @@ import { useQueryClient } from '@tanstack/react-query'
 
 import { setPlanProperty } from '@/services'
 import { base44 } from '@/services/api'
+import { recordWrite } from '@/services/api/recentWritesStore'
 import { useCurrentUser } from '@/services/api'
 import { queryKeys } from '@/services/api'
-import type { Plan } from '@/types/entities'
+import type { Plan, User } from '@/types/entities'
 import type { Feature } from '@/config'
 import { hasAccess as hasAccessFor, isPaidPlan, labelFor } from '@/config'
 import { logWarn } from '@/utils'
@@ -41,13 +42,26 @@ export const usePlan = () => {
       const next = result.data?.plan ?? plan
       // So an upgrade is visible in the reports from now, not from the next launch.
       setPlanProperty(next)
+      // The server has just written it. Shown at once, and kept if the reload below is
+      // answered from before the write — a purchase must not leave features locked.
+      if (user && result.data?.plan) {
+        recordWrite<User>(queryKeys.currentUser, {
+          kind: 'update',
+          id: user.id,
+          patch: { plan: next },
+          atMs: Date.now(),
+        })
+        queryClient.setQueryData<User>(queryKeys.currentUser, (old) =>
+          old ? { ...old, plan: next } : old,
+        )
+      }
       await queryClient.invalidateQueries({ queryKey: queryKeys.currentUser })
       return next
     } catch (error) {
       logWarn('[plan] reconcile failed, keeping the known plan', error)
       return plan
     }
-  }, [plan, queryClient])
+  }, [plan, queryClient, user])
 
   return useMemo(
     () => ({
