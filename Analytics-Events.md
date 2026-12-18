@@ -103,7 +103,7 @@ what share of completed work was CAPRI's top pick.
 | Event | Fires when | Parameters |
 | --- | --- | --- |
 | `upgrade_prompted` | A free user hits a paid feature | `feature` |
-| `upgrade_purchased` | A purchase completes (not on cancel) | `product`: the product id |
+| `upgrade_purchased` | A purchase completes (not on cancel) | `product`: the product id; `start`: `trial` (a free trial began) or `paid` |
 
 `upgrade_purchased` carries no price on purpose. See section 5 for revenue.
 

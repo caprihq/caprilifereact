@@ -13,8 +13,10 @@ import { useFeedback } from '@/hooks/useFeedback'
 import { useTheme } from '@/hooks/useTheme'
 import { useWash } from '@/hooks/useWash'
 import { purchaseProduct, restorePurchases } from '@/services/native'
+import type { StoreProduct } from '@/services/native'
 import { track } from '@/services'
-import { priceLabelFor } from '../logic/planPricing'
+import { priceLabelFor, renewalTerms, startsTrial } from '../logic/planPricing'
+import type { PlanOption } from '../logic/planPricing'
 import { useStoreProducts } from '../services/useStoreProducts'
 import { reportError } from '@/services'
 import { purchaseNotice } from '../logic/purchaseNotice'
@@ -28,10 +30,10 @@ import { usePlan } from '@/hooks/usePlan'
  * subscriber is recognised rather than asked to pay twice.
  */
 
-const PRODUCTS = [
-  { id: 'capri_executive_monthly', label: 'Executive — Monthly' },
-  { id: 'capri_executive_annual', label: 'Executive — Annual' },
-] as const
+const PRODUCTS: readonly PlanOption[] = [
+  { id: 'capri_executive_monthly', label: 'Executive — Monthly', period: 'month' },
+  { id: 'capri_executive_annual', label: 'Executive — Annual', period: 'year' },
+]
 
 /**
  * Apple's standard licence, which applies unless an app supplies its own.
@@ -51,6 +53,19 @@ const BENEFITS = [
   'Calendar integration',
   'Home Screen widget',
 ]
+
+/**
+ * Buy, then count it. Counted after the await, so a cancelled or failed purchase is
+ * not counted as one; a trial start is counted apart from a sale, so the two never blur.
+ */
+const buy = async (option: PlanOption, products: readonly StoreProduct[]) => {
+  const result = await purchaseProduct(option.id)
+  track({
+    name: 'upgrade_purchased',
+    params: { product: option.id, start: startsTrial(option, products) ? 'trial' : 'paid' },
+  })
+  return result
+}
 
 export const PlanScreen = () => {
   const theme = useTheme()
@@ -115,15 +130,7 @@ export const PlanScreen = () => {
                 key={product.id}
                 // The price comes from the store, already in the right currency.
                 label={priceLabelFor(product, products)}
-                onPress={() =>
-                  void run(product.id, async () => {
-                    const result = await purchaseProduct(product.id)
-                    // After the await, so a cancelled or failed purchase is not
-                    // counted as one — the number is meaningless otherwise.
-                    track({ name: 'upgrade_purchased', params: { product: product.id } })
-                    return result
-                  })
-                }
+                onPress={() => void run(product.id, () => buy(product, products))}
                 loading={busy === product.id}
                 disabled={busy !== null}
               />
@@ -145,8 +152,9 @@ export const PlanScreen = () => {
         <ManageSubscription visible={isPaid} disabled={busy !== null} />
       </View>
 
+      {/* With a free trial: its length, the price after it, and how renewal works. */}
       <Text variant="caption" tone="muted" align="center">
-        Subscriptions renew automatically and can be canceled in your Apple ID settings.
+        {renewalTerms(PRODUCTS, products)}
       </Text>
 
       <LegalLinks onPrivacy={() => navigation.navigate('Privacy')} />

@@ -3,6 +3,7 @@ import Purchases from 'react-native-purchases'
 import type { CustomerInfo } from 'react-native-purchases'
 import { describeError, diag, logError, logWarn } from '@/utils'
 import { IAP_PRODUCT_MISSING, IAP_UNAVAILABLE } from '@/features/profile/logic/purchaseNotice'
+import { freeTrialDays } from '@/features/profile/logic/planPricing'
 
 /**
  * RevenueCat, native side.
@@ -119,6 +120,31 @@ export const setIAPUser = async (userId: unknown): Promise<null> => {
 export type StoreProduct = {
   readonly id: string
   readonly priceString: string
+  /**
+   * Days of free trial this person would start by buying, or null for none — no
+   * trial set up, a trial that is not free, or one they have already used.
+   */
+  readonly trialDays: number | null
+}
+
+/**
+ * Which products this person can still take the free trial on.
+ *
+ * Apple allows one introductory offer per subscription group, ever. Anything short
+ * of a definite "eligible" — unknown, ineligible, or the check failing — counts as
+ * no, as RevenueCat advises: a screen promising a free week to someone who is then
+ * charged on the first tap is worse than one that does not mention the trial.
+ */
+const trialEligible = async (ids: readonly string[]): Promise<ReadonlySet<string>> => {
+  if (ids.length === 0) return new Set()
+  try {
+    const eligibility = await Purchases.checkTrialOrIntroductoryPriceEligibility([...ids])
+    const eligible = Purchases.INTRO_ELIGIBILITY_STATUS.INTRO_ELIGIBILITY_STATUS_ELIGIBLE
+    return new Set(ids.filter((id) => eligibility[id]?.status === eligible))
+  } catch (error) {
+    diag('iap:trial:unknown', { message: describeError(error).message })
+    return new Set()
+  }
 }
 
 export const getStoreProducts = async (): Promise<readonly StoreProduct[]> => {
@@ -127,9 +153,12 @@ export const getStoreProducts = async (): Promise<readonly StoreProduct[]> => {
 
   try {
     const offerings = await Purchases.getOfferings()
-    return (offerings.current?.availablePackages ?? []).map((pkg) => ({
+    const packages = offerings.current?.availablePackages ?? []
+    const eligible = await trialEligible(packages.map((pkg) => pkg.product.identifier))
+    return packages.map((pkg) => ({
       id: pkg.product.identifier,
       priceString: pkg.product.priceString,
+      trialDays: eligible.has(pkg.product.identifier) ? freeTrialDays(pkg.product.introPrice) : null,
     }))
   } catch (error) {
     /**

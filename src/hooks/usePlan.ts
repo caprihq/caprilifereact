@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react'
+import { useCallback, useEffect, useMemo } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 
 import { setPlanProperty } from '@/services'
@@ -8,7 +8,7 @@ import { useCurrentUser } from '@/services/api'
 import { queryKeys } from '@/services/api'
 import type { Plan, User } from '@/types/entities'
 import type { Feature } from '@/config'
-import { hasAccess as hasAccessFor, isPaidPlan, labelFor } from '@/config'
+import { hasAccess as hasAccessFor, isLapsed, isPaidPlan, labelFor } from '@/config'
 import { logWarn } from '@/utils'
 
 /**
@@ -19,6 +19,12 @@ import { logWarn } from '@/utils'
  * reads it, and asks the backend to reconcile against RevenueCat when it
  * suspects drift — after a purchase, or on launch.
  */
+/**
+ * The stored subscription end already checked this launch. Many screens use this
+ * hook at once; without it each would ask RevenueCat about the same lapsed plan.
+ */
+let checkedExpiry: number | null = null
+
 export const usePlan = () => {
   const queryClient = useQueryClient()
   const { data: user, isLoading } = useCurrentUser()
@@ -62,6 +68,16 @@ export const usePlan = () => {
       return plan
     }
   }, [plan, queryClient, user])
+
+  // A paid plan past its stored end: ask RevenueCat, which repairs it either way —
+  // renewed (the webhook was late) or expired (the EXPIRATION event never came).
+  const expiresAt = user?.subscription_expires_at
+  useEffect(() => {
+    if (expiresAt === undefined || expiresAt === checkedExpiry) return
+    if (!isLapsed(plan, expiresAt, Date.now())) return
+    checkedExpiry = expiresAt
+    void refreshPlan()
+  }, [plan, expiresAt, refreshPlan])
 
   return useMemo(
     () => ({

@@ -1,4 +1,4 @@
-import { FEATURES, hasAccess, isPaidPlan, labelFor, tierOf } from './plans'
+import { FEATURES, hasAccess, isLapsed, isPaidPlan, labelFor, tierOf } from './plans'
 
 describe('plan tiers', () => {
   it('orders free < executive < chief_of_staff', () => {
@@ -41,5 +41,26 @@ describe('feature gating', () => {
     for (const feature of FEATURES) {
       expect(hasAccess('chief_of_staff', feature)).toBe(true)
     }
+  })
+})
+
+describe('isLapsed', () => {
+  const NOW = Date.UTC(2026, 10, 23, 12, 0)
+
+  it('flags a paid plan whose subscription end has passed', () => {
+    // A cancelled trial whose EXPIRATION event never arrived.
+    expect(isLapsed('executive', NOW - 1, NOW)).toBe(true)
+  })
+
+  it('leaves a subscription that is still running alone', () => {
+    // Cancelled during the trial, with days left: still Executive.
+    expect(isLapsed('executive', NOW + 86_400_000, NOW)).toBe(false)
+  })
+
+  it('never flags the free plan, or a plan with no stored end', () => {
+    expect(isLapsed('free', NOW - 1, NOW)).toBe(false)
+    expect(isLapsed('executive', undefined, NOW)).toBe(false)
+    // What the server stores when RevenueCat sends no end date.
+    expect(isLapsed('executive', null as unknown as undefined, NOW)).toBe(false)
   })
 })

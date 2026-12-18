@@ -312,9 +312,9 @@ describe('shipping as the next version of the live app', () => {
   const project = () => read('ios/CAPRI.xcodeproj/project.pbxproj')
 
   /** The version live on the App Store. Raise it when a release goes out. */
-  const LIVE_VERSION = '3.0.0'
-  /** The last build of the Capacitor app on the App Store. */
-  const LIVE_BUILD = 16
+  const LIVE_VERSION = '3.2.0'
+  /** The build of that version on the App Store. */
+  const LIVE_BUILD = 39
 
   /** Every build config has to carry the same number, or one target ships stale. */
   const iosBuildNumbers = (): readonly number[] =>

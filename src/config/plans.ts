@@ -72,3 +72,19 @@ export const hasAccess = (plan: Plan | undefined, feature: Feature): boolean =>
   tierOf(plan) >= tierOf(FEATURE_REQUIREMENT[feature])
 
 export const labelFor = (plan: Plan | undefined): string => PLAN_LABELS[plan ?? 'free']
+
+/**
+ * A paid plan whose stored subscription end has passed — worth asking RevenueCat.
+ *
+ * Cancelling keeps access to the end of the period, and only the EXPIRATION event
+ * takes it away. RevenueCat has missed that event before; without this check, one
+ * missed delivery would leave a cancelled trial on Executive for good.
+ */
+export const isLapsed = (
+  plan: Plan | undefined,
+  expiresAtMs: number | undefined,
+  nowMs: number,
+): boolean =>
+  // `typeof`, not `!== undefined`: the server stores null for "no end date", and
+  // `null < now` is true in JavaScript.
+  isPaidPlan(plan) && typeof expiresAtMs === 'number' && expiresAtMs < nowMs

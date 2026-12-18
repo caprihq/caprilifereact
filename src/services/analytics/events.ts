@@ -53,7 +53,11 @@ export type AnalyticsEvent =
   | { readonly name: 'auto_schedule_accepted'; readonly params: { readonly accepted: number } }
   /** Where a free user meets the wall, and whether the wall sells anything. */
   | { readonly name: 'upgrade_prompted'; readonly params: { readonly feature: string } }
-  | { readonly name: 'upgrade_purchased'; readonly params: { readonly product: string } }
+  /** `start` keeps free-trial starts apart from paid purchases. */
+  | {
+      readonly name: 'upgrade_purchased'
+      readonly params: { readonly product: string; readonly start: 'trial' | 'paid' }
+    }
   /** Does the widget bring people back? The reason deep links carry a source. */
   | { readonly name: 'app_opened_from'; readonly params: { readonly source: OpenSource } }
   | {
