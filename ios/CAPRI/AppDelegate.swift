@@ -45,16 +45,10 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
     let factory = RCTReactNativeFactory(delegate: delegate)
     delegate.dependencyProvider = RCTAppDependencyProvider()
 
+    // The window, and React Native in it, start in `SceneDelegate` once iOS hands
+    // the app a scene. Only the factory is made here, so it exists by then.
     reactNativeDelegate = delegate
     reactNativeFactory = factory
-
-    window = UIWindow(frame: UIScreen.main.bounds)
-
-    factory.startReactNative(
-      withModuleName: "CAPRI",
-      in: window,
-      launchOptions: launchOptions
-    )
 
     /**
      * Register for remote notifications at launch, before anyone is asked anything.
@@ -160,39 +154,6 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
     completionHandler([.banner, .sound, .list])
   }
 
-  /// Custom-scheme links — `capri://…`.
-  ///
-  /// Without this the system launches the app and the URL is dropped on the floor:
-  /// `Linking.getInitialURL()` returns nil and React Navigation never routes. Note
-  /// that provider sign-in does *not* depend on it — `ASWebAuthenticationSession`
-  /// captures its own callback — which is why the app got this far without it.
-  func application(
-    _ app: UIApplication,
-    open url: URL,
-    options: [UIApplication.OpenURLOptionsKey: Any] = [:]
-  ) -> Bool {
-    RCTLinkingManager.application(app, open: url, options: options)
-  }
-
-  /// Universal Links — `https://capriforlifev1.base44.app/reset-password?token=…`.
-  ///
-  /// These arrive as a user activity rather than a URL open, so they need their own
-  /// hook. Base44 serves the association file for this bundle id, and the
-  /// entitlement claims the domain; this is the last of the three, and the one that
-  /// hands the link to JS. Missing it looks exactly like a broken deep link: the app
-  /// opens on whatever screen it was on and nothing happens.
-  func application(
-    _ application: UIApplication,
-    continue userActivity: NSUserActivity,
-    restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void
-  ) -> Bool {
-    RCTLinkingManager.application(
-      application,
-      continue: userActivity,
-      restorationHandler: restorationHandler
-    )
-  }
-
   /**
    * Silent push carrying a new widget snapshot.
    *
@@ -228,6 +189,86 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
       WidgetCenter.shared.reloadAllTimelines()
     }
     completionHandler(.newData)
+  }
+}
+
+/**
+ * The app's window, under iOS's scene life cycle.
+ *
+ * iOS 27 refuses to launch an app built with its SDK unless the app uses scenes.
+ * Build 3.2.1 (40) was the first built with that SDK while the window was still made
+ * in the app delegate, and App Review rejected it for crashing on launch. Apple:
+ * "Transitioning to the UIKit scene-based life cycle".
+ *
+ * Info.plist names this class under `UIApplicationSceneManifest`. Links move here
+ * too: with scenes, iOS no longer calls the app delegate's URL and user-activity
+ * methods, so a `capri://` link or a password-reset Universal Link would otherwise
+ * open the app and go nowhere.
+ */
+class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+  var window: UIWindow?
+
+  func scene(
+    _ scene: UIScene,
+    willConnectTo session: UISceneSession,
+    options connectionOptions: UIScene.ConnectionOptions
+  ) {
+    guard let windowScene = scene as? UIWindowScene,
+          let appDelegate = UIApplication.shared.delegate as? AppDelegate,
+          let factory = appDelegate.reactNativeFactory else { return }
+
+    let window = UIWindow(windowScene: windowScene)
+    self.window = window
+    // Some libraries still look for the window on the app delegate.
+    appDelegate.window = window
+
+    factory.startReactNative(
+      withModuleName: "CAPRI",
+      in: window,
+      launchOptions: Self.launchOptions(from: connectionOptions)
+    )
+  }
+
+  /**
+   * The link that launched the app, in the shape React Native reads it.
+   *
+   * `Linking.getInitialURL()` looks in the launch options for a URL or a browsing
+   * activity. With scenes iOS puts those in the connection options instead, so they
+   * are copied across under the same keys; without this a cold launch from a link
+   * would open on the home screen.
+   */
+  private static func launchOptions(
+    from options: UIScene.ConnectionOptions
+  ) -> [AnyHashable: Any] {
+    var launch: [AnyHashable: Any] = [:]
+    if let url = options.urlContexts.first?.url {
+      launch[UIApplication.LaunchOptionsKey.url] = url
+    }
+    if let activity = options.userActivities.first(where: {
+      $0.activityType == NSUserActivityTypeBrowsingWeb
+    }) {
+      launch[UIApplication.LaunchOptionsKey.userActivityDictionary] = [
+        UIApplication.LaunchOptionsKey.userActivityType.rawValue: activity.activityType,
+        "UIApplicationLaunchOptionsUserActivityKey": activity,
+      ] as [String: Any]
+    }
+    return launch
+  }
+
+  /// Custom-scheme links (`capri://…`) while the app is running.
+  func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+    guard let url = URLContexts.first?.url else { return }
+    RCTLinkingManager.application(UIApplication.shared, open: url, options: [:])
+  }
+
+  /// Universal Links (`https://capriforlifev1.base44.app/reset-password?token=…`)
+  /// while the app is running. They arrive as a user activity, not a URL open.
+  func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
+    RCTLinkingManager.application(
+      UIApplication.shared,
+      continue: userActivity,
+      restorationHandler: { _ in }
+    )
   }
 }
 
